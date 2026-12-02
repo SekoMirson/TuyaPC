@@ -1,0 +1,596 @@
+"""TuyaPC - Tuya kameralarını izleme ve IR kumanda (PyQt5)."""
+import json
+import math
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+from datetime import datetime
+from pathlib import Path
+
+from PyQt5.QtCore import QObject, QRunnable, Qt, QThread, QThreadPool, QTimer, pyqtSignal
+from PyQt5.QtGui import QImage, QPixmap
+from PyQt5.QtWidgets import (
+    QApplication, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QGridLayout,
+    QGroupBox, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
+    QMainWindow, QMessageBox, QPushButton, QScrollArea, QSizePolicy, QSpinBox,
+    QSplitter, QTabWidget, QVBoxLayout, QWidget,
+)
+
+from tuya_api import AC_CATEGORY, REGIONS, TuyaClient
+
+# Exe olarak çalışırken ayarlar exe dosyasının yanında durur
+BASE_DIR = Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve().parent
+CONFIG_PATH = BASE_DIR / "config.json"
+SNAPSHOT_DIR = BASE_DIR / "snapshots"
+DEFAULT_CONFIG = {
+    "access_id": "",
+    "access_secret": "",
+    "region": "eu",
+    "stream_type": "rtsp",
+    "video_size": [1280, 720],
+    "camera_categories": ["sp", "cdsxj"],
+    "ir_categories": ["wnykq", "hwktwkq", "wsdykq"],
+}
+
+
+def load_config(path=CONFIG_PATH):
+    config = dict(DEFAULT_CONFIG)
+    if path.exists():
+        config.update(json.loads(path.read_text(encoding="utf-8")))
+    return config
+
+
+def save_config(config, path=CONFIG_PATH):
+    path.write_text(json.dumps(config, indent=2, ensure_ascii=False), encoding="utf-8")
+
+
+# --- arka plan işleri -----------------------------------------------------
+
+class TaskSignals(QObject):
+    done = pyqtSignal(object)
+    failed = pyqtSignal(str)
+    finished = pyqtSignal()
+
+
+class Task(QRunnable):
+    def __init__(self, function):
+        super().__init__()
+        self.setAutoDelete(False)
+        self.function = function
+        self.signals = TaskSignals()
+
+    def run(self):
+        try:
+            result = self.function()
+        except Exception as error:  # hata arayüzde gösterilir
+            self.signals.failed.emit(str(error))
+        else:
+            self.signals.done.emit(result)
+        self.signals.finished.emit()
+
+
+_running_tasks = set()
+
+
+def run_task(function, on_done, on_failed):
+    task = Task(function)
+    _running_tasks.add(task)
+    task.signals.done.connect(on_done)
+    task.signals.failed.connect(on_failed)
+    task.signals.finished.connect(lambda: _running_tasks.discard(task))
+    QThreadPool.globalInstance().start(task)
+
+
+# --- kamera ---------------------------------------------------------------
+
+class StreamThread(QThread):
+    """Akış adresini alır, ffmpeg ile çözer; koparsa yeni adresle bağlanır."""
+    status = pyqtSignal(str)
+    MAX_FAILURES = 5
+
+    def __init__(self, get_url, size, retry_seconds=3):
+        super().__init__()
+        self.get_url = get_url
+        self.width, self.height = size
+        self.retry_seconds = retry_seconds
+        self._stop = threading.Event()
+        self._lock = threading.Lock()
+        self._process = None
+        self._frame = None
+
+    def take_frame(self):
+        with self._lock:
+            frame, self._frame = self._frame, None
+        return frame
+
+    def stop(self):
+        self._stop.set()
+        with self._lock:
+            if self._process:
+                self._process.kill()
+
+    def run(self):
+        failures = 0
+        while not self._stop.is_set():
+            self.status.emit("Bağlanıyor…")
+            try:
+                got_frames, error = self._play(self.get_url())
+            except Exception as exc:
+                got_frames, error = False, str(exc)
+            if self._stop.is_set():
+                break
+            failures = 1 if got_frames else failures + 1
+            if failures >= self.MAX_FAILURES:
+                self.status.emit(f"Durdu: {error}")
+                return
+            self.status.emit(f"Yeniden bağlanılıyor… {error}")
+            self._stop.wait(self.retry_seconds)
+        self.status.emit("Kapalı")
+
+    def _command(self, url):
+        options = []
+        if url.startswith("rtsp"):
+            options = ["-rtsp_transport", "tcp", "-timeout", "15000000"]
+        elif url.startswith("http"):
+            options = ["-rw_timeout", "15000000"]
+        w, h = self.width, self.height
+        scale = (f"scale={w}:{h}:force_original_aspect_ratio=decrease,"
+                 f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2")
+        return ["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin",
+                *options, "-i", url, "-an", "-vf", scale,
+                "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"]
+
+    def _play(self, url):
+        frame_size = self.width * self.height * 3
+        got_frames = False
+        with tempfile.TemporaryFile() as errors:
+            with self._lock:
+                if self._stop.is_set():
+                    return False, ""
+                self._process = subprocess.Popen(
+                    self._command(url), stdout=subprocess.PIPE, stderr=errors,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            process = self._process
+            try:
+                while not self._stop.is_set():
+                    data = process.stdout.read(frame_size)
+                    if len(data) < frame_size:
+                        break
+                    image = QImage(data, self.width, self.height, self.width * 3,
+                                   QImage.Format_RGB888).copy()
+                    with self._lock:
+                        self._frame = image
+                    if not got_frames:
+                        got_frames = True
+                        self.status.emit("Canlı")
+            finally:
+                with self._lock:
+                    self._process = None
+                process.kill()
+                process.stdout.close()
+                process.wait()
+            errors.seek(0)
+            lines = errors.read().decode("utf-8", "replace").strip().splitlines()
+        # İmzalı akış adresini ekranda gösterme
+        message = lines[-1].replace(url, "<akış>") if lines else "akış sona erdi"
+        return got_frames, message
+
+
+class VideoLabel(QLabel):
+    double_clicked = pyqtSignal()
+
+    def __init__(self):
+        super().__init__("Kapalı")
+        self.setAlignment(Qt.AlignCenter)
+        self.setMinimumSize(320, 180)
+        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
+        self.setStyleSheet("background:#111; color:#bbb;")
+        self.image = None
+
+    def show_image(self, image):
+        self.image = image
+        self.setPixmap(QPixmap.fromImage(image).scaled(
+            self.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation))
+
+    def mouseDoubleClickEvent(self, event):
+        self.double_clicked.emit()
+
+
+class CameraTile(QGroupBox):
+    zoom = pyqtSignal(object)
+
+    def __init__(self, device, get_url, size):
+        super().__init__(device["name"] + ("" if device["online"] else " (çevrimdışı)"))
+        self.device = device
+        self.get_url = get_url
+        self.size_ = size
+        self.thread = None
+        self.video = VideoLabel()
+        self.video.double_clicked.connect(lambda: self.zoom.emit(self))
+        self.status = QLabel("Kapalı")
+        self.status.setWordWrap(True)
+        self.toggle = QPushButton("▶ İzle")
+        self.toggle.clicked.connect(self.on_toggle)
+        snapshot = QPushButton("📷 Kaydet")
+        snapshot.clicked.connect(self.save_snapshot)
+
+        bar = QHBoxLayout()
+        bar.addWidget(self.toggle)
+        bar.addWidget(snapshot)
+        bar.addWidget(self.status, 1)
+        layout = QVBoxLayout(self)
+        layout.addWidget(self.video, 1)
+        layout.addLayout(bar)
+
+        self.timer = QTimer(self)
+        self.timer.setInterval(40)
+        self.timer.timeout.connect(self.refresh)
+
+    def on_toggle(self):
+        if self.thread:
+            self.stop()
+        else:
+            self.start()
+
+    def start(self):
+        self.thread = StreamThread(self.get_url, self.size_)
+        self.thread.status.connect(self.status.setText)
+        self.thread.finished.connect(self.on_finished)
+        self.thread.start()
+        self.timer.start()
+        self.toggle.setText("■ Durdur")
+
+    def stop(self):
+        if self.thread:
+            self.toggle.setEnabled(False)
+            self.thread.stop()
+
+    def on_finished(self):
+        self.timer.stop()
+        self.thread = None
+        self.toggle.setEnabled(True)
+        self.toggle.setText("▶ İzle")
+
+    def refresh(self):
+        frame = self.thread.take_frame() if self.thread else None
+        if frame is not None:
+            self.video.show_image(frame)
+
+    def save_snapshot(self):
+        if self.video.image is None:
+            self.status.setText("Kaydedilecek görüntü yok")
+            return
+        SNAPSHOT_DIR.mkdir(exist_ok=True)
+        name = f"{self.device['id']}_{datetime.now():%Y%m%d_%H%M%S}.png"
+        ok = self.video.image.save(str(SNAPSHOT_DIR / name))
+        self.status.setText(f"Kaydedildi: {name}" if ok else "Kaydedilemedi")
+
+
+class CameraTab(QWidget):
+    def __init__(self):
+        super().__init__()
+        self.tiles = []
+        self.zoomed = None
+        self.grid = QGridLayout(self)
+        self.empty = QLabel("Kamera bulunamadı. Ayarları kontrol edip Yenile'ye basın.")
+        self.empty.setAlignment(Qt.AlignCenter)
+        self.grid.addWidget(self.empty)
+
+    def set_cameras(self, cameras, client, config):
+        self.stop_all()
+        for tile in self.tiles:
+            self.grid.removeWidget(tile)
+            tile.hide()
+            tile.deleteLater()
+        self.tiles, self.zoomed = [], None
+        self.empty.setVisible(not cameras)
+        columns = max(1, math.ceil(math.sqrt(len(cameras))))
+        for index, device in enumerate(cameras):
+            tile = CameraTile(
+                device,
+                lambda d=device: client.stream_url(d["id"], config["stream_type"]),
+                config["video_size"])
+            tile.zoom.connect(self.on_zoom)
+            self.grid.addWidget(tile, index // columns, index % columns)
+            self.tiles.append(tile)
+
+    def on_zoom(self, tile):
+        """Çift tıklama: kamerayı büyüt / ızgaraya dön."""
+        self.zoomed = None if self.zoomed is tile else tile
+        for other in self.tiles:
+            other.setVisible(self.zoomed in (None, other))
+
+    def stop_all(self):
+        threads = [tile.thread for tile in self.tiles if tile.thread]
+        for thread in threads:
+            thread.stop()
+        for thread in threads:
+            thread.wait()
+
+
+# --- IR -------------------------------------------------------------------
+
+class AcPanel(QGroupBox):
+    MODES = ["Soğutma", "Isıtma", "Otomatik", "Fan", "Nem alma"]
+    WINDS = ["Otomatik", "Düşük", "Orta", "Yüksek"]
+    send = pyqtSignal(int, int, int, int)
+
+    def __init__(self):
+        super().__init__("Klima")
+        self.mode = QComboBox()
+        self.mode.addItems(self.MODES)
+        self.temp = QSpinBox()
+        self.temp.setRange(16, 30)
+        self.temp.setValue(24)
+        self.temp.setSuffix(" °C")
+        self.wind = QComboBox()
+        self.wind.addItems(self.WINDS)
+        on = QPushButton("Aç / Uygula")
+        off = QPushButton("Kapat")
+        on.clicked.connect(lambda: self.emit_send(1))
+        off.clicked.connect(lambda: self.emit_send(0))
+        form = QFormLayout(self)
+        form.addRow("Mod", self.mode)
+        form.addRow("Sıcaklık", self.temp)
+        form.addRow("Fan", self.wind)
+        form.addRow(on, off)
+
+    def emit_send(self, power):
+        self.send.emit(power, self.mode.currentIndex(), self.temp.value(),
+                       self.wind.currentIndex())
+
+    def set_status(self, status):
+        for key, setter in (("mode", self.mode.setCurrentIndex),
+                            ("temp", self.temp.setValue),
+                            ("wind", self.wind.setCurrentIndex)):
+            try:
+                setter(int(status[key]))
+            except (KeyError, TypeError, ValueError):
+                pass
+
+
+class IrTab(QWidget):
+    message = pyqtSignal(str)
+
+    def __init__(self):
+        super().__init__()
+        self.client = None
+        self.remote = None
+        self.hub_id = None
+        self.hubs = QComboBox()
+        self.hubs.currentIndexChanged.connect(self.load_remotes)
+        self.remotes = QListWidget()
+        self.remotes.currentItemChanged.connect(self.load_keys)
+        left = QWidget()
+        left_layout = QVBoxLayout(left)
+        left_layout.addWidget(QLabel("IR cihazı"))
+        left_layout.addWidget(self.hubs)
+        left_layout.addWidget(QLabel("Kumandalar"))
+        left_layout.addWidget(self.remotes)
+
+        self.ac = AcPanel()
+        self.ac.hide()
+        self.ac.send.connect(self.send_ac)
+        self.keys = QWidget()
+        self.keys_grid = QGridLayout(self.keys)
+        self.keys_grid.setAlignment(Qt.AlignTop)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setWidget(self.keys)
+        right = QWidget()
+        right_layout = QVBoxLayout(right)
+        right_layout.addWidget(self.ac)
+        right_layout.addWidget(scroll, 1)
+
+        splitter = QSplitter()
+        splitter.addWidget(left)
+        splitter.addWidget(right)
+        splitter.setStretchFactor(1, 3)
+        QVBoxLayout(self).addWidget(splitter)
+
+    def set_hubs(self, hubs, client):
+        self.client = client
+        self.hubs.blockSignals(True)
+        self.hubs.clear()
+        for hub in hubs:
+            self.hubs.addItem(hub["name"] + ("" if hub["online"] else " (çevrimdışı)"),
+                              hub["id"])
+        self.hubs.blockSignals(False)
+        self.load_remotes()
+
+    def clear_keys(self):
+        self.remote = None
+        self.ac.hide()
+        while self.keys_grid.count():
+            self.keys_grid.takeAt(0).widget().deleteLater()
+
+    def load_remotes(self):
+        self.remotes.clear()
+        self.clear_keys()
+        self.hub_id = hub_id = self.hubs.currentData()
+        if hub_id is None:
+            return
+        client = self.client
+
+        def done(remotes):
+            if hub_id != self.hub_id or client is not self.client:
+                return
+            self.remotes.clear()
+            for remote in remotes:
+                item = QListWidgetItem(remote.get("remote_name") or remote["remote_id"])
+                item.setData(Qt.UserRole, remote)
+                self.remotes.addItem(item)
+            self.message.emit(f"{len(remotes)} kumanda bulundu")
+
+        run_task(lambda: client.ir_remotes(hub_id), done, self.message.emit)
+
+    def load_keys(self, item, _previous=None):
+        self.clear_keys()
+        if item is None:
+            return
+        self.remote = remote = item.data(Qt.UserRole)
+        client, hub_id, remote_id = self.client, self.hub_id, remote["remote_id"]
+
+        def keys_done(keys):
+            if self.remote is not remote:
+                return
+            for index, key in enumerate(keys):
+                button = QPushButton(key["label"])
+                button.setMinimumHeight(40)
+                button.clicked.connect(
+                    lambda _=False, k=key: self.send_key(remote_id, k))
+                self.keys_grid.addWidget(button, index // 4, index % 4)
+
+        def status_done(status):
+            if self.remote is remote:
+                self.ac.set_status(status)
+
+        if str(remote.get("category_id")) == AC_CATEGORY:
+            self.ac.show()
+            run_task(lambda: client.ac_status(hub_id, remote_id), status_done,
+                     self.message.emit)
+        else:
+            run_task(lambda: client.ir_keys(hub_id, remote), keys_done,
+                     self.message.emit)
+
+    def send_key(self, remote_id, key):
+        client, hub_id = self.client, self.hub_id
+        run_task(lambda: client.ir_send(hub_id, remote_id, key["send"]),
+                 lambda ok: self.report(key["label"], ok), self.message.emit)
+
+    def send_ac(self, power, mode, temp, wind):
+        client, hub_id, remote_id = self.client, self.hub_id, self.remote["remote_id"]
+        run_task(lambda: client.ac_send(hub_id, remote_id, power, mode, temp, wind),
+                 lambda ok: self.report("Klima komutu", ok), self.message.emit)
+
+    def report(self, label, ok):
+        self.message.emit(f"{label}: " + ("gönderildi" if ok else "cihaz kabul etmedi"))
+
+
+# --- ana pencere ----------------------------------------------------------
+
+class SettingsDialog(QDialog):
+    def __init__(self, config, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Tuya ayarları")
+        self.access_id = QLineEdit(config["access_id"])
+        self.access_secret = QLineEdit(config["access_secret"])
+        self.access_secret.setEchoMode(QLineEdit.Password)
+        self.region = QComboBox()
+        self.region.addItems(REGIONS)
+        self.region.setCurrentText(config["region"])
+        self.stream_type = QComboBox()
+        self.stream_type.addItems(["rtsp", "hls"])
+        self.stream_type.setCurrentText(config["stream_type"])
+        buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        form = QFormLayout(self)
+        form.addRow("Access ID", self.access_id)
+        form.addRow("Access Secret", self.access_secret)
+        form.addRow("Veri merkezi", self.region)
+        form.addRow("Akış türü", self.stream_type)
+        form.addRow(buttons)
+
+    def values(self):
+        return {
+            "access_id": self.access_id.text().strip(),
+            "access_secret": self.access_secret.text().strip(),
+            "region": self.region.currentText(),
+            "stream_type": self.stream_type.currentText(),
+        }
+
+
+class MainWindow(QMainWindow):
+    def __init__(self, config, client_factory=TuyaClient):
+        super().__init__()
+        self.config = config
+        self.client_factory = client_factory
+        self.client = None
+        self.setWindowTitle("TuyaPC")
+        self.resize(1100, 700)
+        self.cameras = CameraTab()
+        self.ir = IrTab()
+        self.ir.message.connect(self.show_message)
+        self.devices = QListWidget()
+        tabs = QTabWidget()
+        tabs.addTab(self.cameras, "Kameralar")
+        tabs.addTab(self.ir, "IR Kumanda")
+        tabs.addTab(self.devices, "Tüm cihazlar")
+        self.setCentralWidget(tabs)
+        toolbar = self.addToolBar("Araçlar")
+        self.refresh_action = toolbar.addAction("Yenile", self.refresh)
+        toolbar.addAction("Ayarlar", self.open_settings)
+
+    def show_message(self, text):
+        self.statusBar().showMessage(text)
+
+    def open_settings(self):
+        dialog = SettingsDialog(self.config, self)
+        if dialog.exec_() == QDialog.Accepted:
+            self.config.update(dialog.values())
+            save_config(self.config)
+            self.refresh()
+
+    def refresh(self):
+        if not (self.config["access_id"] and self.config["access_secret"]):
+            self.show_message("Önce Ayarlar'dan Access ID ve Secret girin")
+            return
+        client = self.client_factory(self.config["access_id"],
+                                     self.config["access_secret"],
+                                     self.config["region"])
+        self.refresh_action.setEnabled(False)
+        self.show_message("Cihazlar alınıyor…")
+
+        def done(devices):
+            self.refresh_action.setEnabled(True)
+            self.client = client
+            self.show_devices(devices)
+
+        def failed(text):
+            self.refresh_action.setEnabled(True)
+            self.show_message(text)
+
+        run_task(client.devices, done, failed)
+
+    def show_devices(self, devices):
+        config = self.config
+        self.devices.clear()
+        for d in devices:
+            state = "çevrimiçi" if d["online"] else "çevrimdışı"
+            self.devices.addItem(f"{d['name']}  [{d['category']}]  {state}  {d['id']}")
+        self.cameras.set_cameras(
+            [d for d in devices if d["category"] in config["camera_categories"]],
+            self.client, config)
+        self.ir.set_hubs(
+            [d for d in devices if d["category"] in config["ir_categories"]],
+            self.client)
+        self.show_message(f"{len(devices)} cihaz bulundu")
+
+    def closeEvent(self, event):
+        self.cameras.stop_all()
+        super().closeEvent(event)
+
+
+def main():
+    app = QApplication(sys.argv)
+    try:
+        config = load_config()
+    except ValueError as error:
+        QMessageBox.critical(None, "TuyaPC", f"config.json okunamadı:\n{error}")
+        return 1
+    if not shutil.which("ffmpeg"):
+        QMessageBox.warning(None, "TuyaPC", "ffmpeg bulunamadı; kameralar açılmaz.")
+    window = MainWindow(config)
+    window.show()
+    if config["access_id"]:
+        window.refresh()
+    else:
+        QTimer.singleShot(0, window.open_settings)
+    return app.exec_()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

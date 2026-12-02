@@ -1,0 +1,9 @@
+{
+  "access_id": "",
+  "access_secret": "",
+  "region": "eu",
+  "stream_type": "rtsp",
+  "video_size": [1280, 720],
+  "camera_categories": ["sp", "cdsxj"],
+  "ir_categories": ["wnykq", "hwktwkq", "wsdykq"]
+}
