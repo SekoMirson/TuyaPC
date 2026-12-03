@@ -11,6 +11,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+from PyQt5 import sip
 from PyQt5.QtCore import QObject, QRunnable, Qt, QThread, QThreadPool, QTimer, pyqtSignal
 from PyQt5.QtGui import QImage, QPixmap
 from PyQt5.QtWidgets import (
@@ -76,13 +77,18 @@ class Task(QRunnable):
 _running_tasks = set()
 
 
-def run_task(function, on_done, on_failed):
+def alive(widget):
+    """Arka plan yanıtı geldiğinde pencere öğesi hâlâ duruyor mu?"""
+    return not sip.isdeleted(widget)
+
+
+def run_task(function, on_done, on_failed, pool=None):
     task = Task(function)
     _running_tasks.add(task)
     task.signals.done.connect(on_done)
     task.signals.failed.connect(on_failed)
     task.signals.finished.connect(lambda: _running_tasks.discard(task))
-    QThreadPool.globalInstance().start(task)
+    (pool or QThreadPool.globalInstance()).start(task)
 
 
 # --- kamera ---------------------------------------------------------------
@@ -285,15 +291,39 @@ class VideoLabel(QLabel):
         self.double_clicked.emit()
 
 
+class PtzPad(QWidget):
+    """Basılı tutulunca kamerayı döndüren, bırakınca durduran yön tuşları."""
+    # Tuya ptz_control: 0 yukarı, 2 sağ, 4 aşağı, 6 sol
+    DIRECTIONS = [("◀", "6", "Sola"), ("▲", "0", "Yukarı"),
+                  ("▼", "4", "Aşağı"), ("▶", "2", "Sağa")]
+
+    def __init__(self, send):
+        super().__init__()
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(2)
+        for symbol, value, tip in self.DIRECTIONS:
+            button = QPushButton(symbol)
+            button.setFixedWidth(32)
+            button.setToolTip(f"{tip} (basılı tutun)")
+            button.pressed.connect(lambda v=value: send("ptz_control", v))
+            button.released.connect(lambda: send("ptz_stop", True))
+            layout.addWidget(button)
+
+
 class CameraTile(QGroupBox):
     zoom = pyqtSignal(object)
 
-    def __init__(self, device, get_url, size):
+    def __init__(self, device, get_url, size, client=None, command_pool=None):
         super().__init__(device["name"] + ("" if device["online"] else " (çevrimdışı)"))
         self.device = device
         self.get_url = get_url
         self.size_ = size
+        self.client = client
+        self.command_pool = command_pool
         self.thread = None
+        self.ptz = PtzPad(self.send_command)
+        self.ptz.hide()
         self.video = VideoLabel()
         self.video.double_clicked.connect(lambda: self.zoom.emit(self))
         self.status = QLabel("Kapalı")
@@ -306,6 +336,7 @@ class CameraTile(QGroupBox):
         bar = QHBoxLayout()
         bar.addWidget(self.toggle)
         bar.addWidget(snapshot)
+        bar.addWidget(self.ptz)
         bar.addWidget(self.status, 1)
         layout = QVBoxLayout(self)
         layout.addWidget(self.video, 1)
@@ -345,6 +376,21 @@ class CameraTile(QGroupBox):
         if frame is not None:
             self.video.show_image(frame)
 
+    def set_functions(self, codes):
+        self.ptz.setVisible({"ptz_control", "ptz_stop"} <= codes)
+
+    def send_command(self, code, value):
+        # Tek iş parçacıklı havuz: "dur" komutu "dön" komutunu asla geçemez
+        device_id, client = self.device["id"], self.client
+        def show(text):
+            if alive(self):
+                self.status.setText(text)
+
+        run_task(lambda: client.send_command(device_id, code, value),
+                 lambda ok: ok or show("PTZ: cihaz kabul etmedi"),
+                 lambda error: show(f"PTZ: {error}"),
+                 self.command_pool)
+
     def save_snapshot(self):
         if self.video.image is None:
             self.status.setText("Kaydedilecek görüntü yok")
@@ -360,6 +406,8 @@ class CameraTab(QWidget):
         super().__init__()
         self.tiles = []
         self.zoomed = None
+        self.command_pool = QThreadPool(self)
+        self.command_pool.setMaxThreadCount(1)
         self.grid = QGridLayout(self)
         self.empty = QLabel("Kamera bulunamadı. Ayarları kontrol edip Yenile'ye basın.")
         self.empty.setAlignment(Qt.AlignCenter)
@@ -378,10 +426,13 @@ class CameraTab(QWidget):
             tile = CameraTile(
                 device,
                 lambda d=device: camera_url(client, d["id"], config["stream_type"]),
-                config["video_size"])
+                config["video_size"], client, self.command_pool)
             tile.zoom.connect(self.on_zoom)
             self.grid.addWidget(tile, index // columns, index % columns)
             self.tiles.append(tile)
+            run_task(lambda d=device: client.function_codes(d["id"]),
+                     lambda codes, t=tile: alive(t) and t.set_functions(codes),
+                     lambda _error: None)
 
     def on_zoom(self, tile):
         """Çift tıklama: kamerayı büyüt / ızgaraya dön."""

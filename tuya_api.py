@@ -179,6 +179,15 @@ class TuyaClient:
 
     # --- kamera -----------------------------------------------------------
 
+    def function_codes(self, device_id):
+        result = self.request("GET", f"/v1.0/devices/{device_id}/functions") or {}
+        return {f["code"] for f in result.get("functions") or []}
+
+    def send_command(self, device_id, code, value):
+        return self.request(
+            "POST", f"/v1.0/iot-03/devices/{device_id}/commands",
+            body={"commands": [{"code": code, "value": value}]})
+
     def webrtc_source(self, device_id):
         """go2rtc'nin Tuya Cloud üzerinden WebRTC ile bağlanacağı kaynak adresi."""
         uid = self.request("GET", f"/v1.0/devices/{device_id}")["uid"]

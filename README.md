@@ -7,6 +7,7 @@ Tuya / Smart Life IR kumandalarınızı ve kameralarınızı Windows bilgisayard
 ## Özellikler
 
 - **Kameralar:** Tüm kameralar ızgarada canlı görünür. Çift tıklayınca büyür, **Kaydet** fotoğraf alır, kopan bağlantı kendini yeniler.
+- **PTZ:** Döner kameralarda ◀ ▲ ▼ ▶ tuşları çıkar; basılı tuttukça kamera döner, bırakınca durur.
 - **IR kumanda:** IR cihazına bağlı kumandalar ve tuşları listelenir; tuşa basınca komut gönderilir. Öğretilmiş (DIY) tuşlar da çalışır.
 - **Klima paneli:** Klima kumandalarında mod, sıcaklık ve fan ayarı.
 - **Tüm cihazlar:** Hesaptaki cihazlar, kategori kodları ve çevrimiçi durumlarıyla listelenir.
@@ -85,6 +86,6 @@ pyinstaller --onefile --windowed --name TuyaPC main.py
 
 ## Bilinen sınırlar
 
-- Ses ve kamera döndürme (PTZ) yok.
+- Ses yok.
 - Çevrimdışı kameralar için Tuya akış adresi vermez.
 - Tuya deneme planında denetlenebilir cihaz sayısı sınırlıdır ve IoT Core süresi dolunca uzatılması gerekir.
