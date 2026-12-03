@@ -2,10 +2,12 @@
 import json
 import math
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
 import threading
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -18,7 +20,7 @@ from PyQt5.QtWidgets import (
     QSplitter, QTabWidget, QVBoxLayout, QWidget,
 )
 
-from tuya_api import AC_CATEGORY, REGIONS, TuyaClient
+from tuya_api import AC_CATEGORY, REGIONS, TuyaClient, TuyaError
 
 # Exe olarak çalışırken ayarlar exe dosyasının yanında durur
 BASE_DIR = Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve().parent
@@ -84,6 +86,91 @@ def run_task(function, on_done, on_failed):
 
 
 # --- kamera ---------------------------------------------------------------
+
+class Go2rtc:
+    """Yalnızca WebRTC destekleyen kameralar için yerel go2rtc köprüsü.
+
+    go2rtc kameraya Tuya Cloud üzerinden WebRTC ile bağlanır ve görüntüyü
+    yalnızca bu bilgisayardan erişilebilen bir RTSP adresinde sunar.
+    """
+    CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._process = None
+        self._streams = {}
+        self._rtsp_port = None
+
+    @staticmethod
+    def executable():
+        local = BASE_DIR / "go2rtc.exe"
+        return str(local) if local.exists() else shutil.which("go2rtc")
+
+    @staticmethod
+    def _free_port():
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            return probe.getsockname()[1]
+
+    def url(self, name, source):
+        """`name` akışının yerel RTSP adresi; gerekirse go2rtc'yi (yeniden) başlatır."""
+        with self._lock:
+            running = self._process and self._process.poll() is None
+            if not running or self._streams.get(name) != source:
+                self._streams[name] = source
+                self._restart()
+            return f"rtsp://127.0.0.1:{self._rtsp_port}/{name}"
+
+    def _restart(self):
+        program = self.executable()
+        if not program:
+            raise RuntimeError(
+                "Bu kamera yalnızca WebRTC destekliyor; go2rtc.exe gerekli (README'ye bakın)")
+        self._kill()
+        self._rtsp_port = self._free_port()
+        config = {
+            "api": {"listen": ""},
+            "rtsp": {"listen": f"127.0.0.1:{self._rtsp_port}"},
+            "webrtc": {"listen": ""},
+            "log": {"level": "error"},
+            "streams": {name: [source] for name, source in self._streams.items()},
+        }
+        self._process = subprocess.Popen(
+            [program, "-config", json.dumps(config)],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            creationflags=self.CREATE_NO_WINDOW)
+        for _ in range(50):  # RTSP portu açılana kadar en fazla 5 sn bekle
+            if self._process.poll() is not None:
+                raise RuntimeError("go2rtc başlatılamadı")
+            try:
+                socket.create_connection(("127.0.0.1", self._rtsp_port), 0.1).close()
+                return
+            except OSError:
+                time.sleep(0.1)
+        raise RuntimeError("go2rtc yanıt vermiyor")
+
+    def _kill(self):
+        if self._process:
+            self._process.kill()
+            self._process.wait()
+            self._process = None
+
+    def stop(self):
+        with self._lock:
+            self._kill()
+            self._streams.clear()
+
+
+GO2RTC = Go2rtc()
+
+
+def camera_url(client, device_id, stream_type):
+    """Önce Tuya'nın RTSP/HLS adresini dener; vermezse go2rtc (WebRTC) kullanır."""
+    try:
+        return client.stream_url(device_id, stream_type)
+    except TuyaError:
+        return GO2RTC.url(device_id, client.webrtc_source(device_id))
+
 
 class StreamThread(QThread):
     """Akış adresini alır, ffmpeg ile çözer; koparsa yeni adresle bağlanır."""
@@ -290,7 +377,7 @@ class CameraTab(QWidget):
         for index, device in enumerate(cameras):
             tile = CameraTile(
                 device,
-                lambda d=device: client.stream_url(d["id"], config["stream_type"]),
+                lambda d=device: camera_url(client, d["id"], config["stream_type"]),
                 config["video_size"])
             tile.zoom.connect(self.on_zoom)
             self.grid.addWidget(tile, index // columns, index % columns)
@@ -571,6 +658,7 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event):
         self.cameras.stop_all()
+        GO2RTC.stop()
         super().closeEvent(event)
 
 

@@ -21,6 +21,7 @@ Tuya / Smart Life IR kumandalarınızı ve kameralarınızı Windows bilgisayard
 
 - Windows, Python 3.10+
 - [ffmpeg](https://ffmpeg.org/) (kameralar için, `PATH` içinde olmalı)
+- [go2rtc](https://github.com/AlexxIT/go2rtc) (yalnızca WebRTC destekleyen kameralar için, aşağıya bakın)
 - Tuya Developer Platform'da bir Cloud projesi
 
 ## Kurulum
@@ -37,6 +38,15 @@ ffmpeg yoksa:
 ```powershell
 winget install Gyan.FFmpeg
 ```
+
+### WebRTC kameralar (go2rtc)
+
+Bazı Tuya kameraları RTSP/HLS adresi vermez, yalnızca WebRTC destekler (Tuya hata `100003` döner). TuyaPC bu kameralar için [go2rtc](https://github.com/AlexxIT/go2rtc/releases)'yi kullanır:
+
+1. Releases sayfasından `go2rtc_win64.zip` dosyasını indirin.
+2. İçindeki exe'yi `go2rtc.exe` adıyla `main.py` / `TuyaPC.exe` dosyasının yanına koyun.
+
+TuyaPC gerektiğinde go2rtc'yi arka planda başlatır. go2rtc kameraya Tuya Cloud üzerinden bağlanır, görüntüyü yalnızca `127.0.0.1` adresinde sunar ve TuyaPC kapanınca kapanır.
 
 ## Tuya ayarları
 
@@ -71,7 +81,7 @@ pip install pyinstaller
 pyinstaller --onefile --windowed --name TuyaPC main.py
 ```
 
-`dist\TuyaPC.exe` oluşur. Exe, ayarlarını kendi yanındaki `config.json` dosyasında tutar.
+`dist\TuyaPC.exe` oluşur. Exe, ayarlarını kendi yanındaki `config.json` dosyasında tutar; `go2rtc.exe` de aynı klasörde olmalı.
 
 ## Bilinen sınırlar
 

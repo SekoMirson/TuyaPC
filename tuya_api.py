@@ -4,6 +4,7 @@ import hmac
 import json
 import threading
 import time
+import urllib.parse
 import uuid
 
 import requests
@@ -177,6 +178,16 @@ class TuyaClient:
         )
 
     # --- kamera -----------------------------------------------------------
+
+    def webrtc_source(self, device_id):
+        """go2rtc'nin Tuya Cloud üzerinden WebRTC ile bağlanacağı kaynak adresi."""
+        uid = self.request("GET", f"/v1.0/devices/{device_id}")["uid"]
+        host = self.base_url.split("://", 1)[1]
+        query = urllib.parse.urlencode({
+            "device_id": device_id, "uid": uid,
+            "client_id": self.access_id, "client_secret": self.access_secret,
+        })
+        return f"tuya://{host}?{query}"
 
     def stream_url(self, device_id, stream_type="rtsp"):
         result = self.request(
