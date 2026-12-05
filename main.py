@@ -13,7 +13,7 @@ from pathlib import Path
 
 from PyQt5 import sip
 from PyQt5.QtCore import QObject, QRunnable, Qt, QThread, QThreadPool, QTimer, pyqtSignal
-from PyQt5.QtGui import QImage, QPixmap
+from PyQt5.QtGui import QColor, QImage, QPalette, QPixmap
 from PyQt5.QtWidgets import (
     QApplication, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QGridLayout,
     QGroupBox, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
@@ -36,6 +36,105 @@ DEFAULT_CONFIG = {
     "camera_categories": ["sp", "cdsxj"],
     "ir_categories": ["wnykq", "hwktwkq", "wsdykq"],
 }
+
+
+# --- tema -----------------------------------------------------------------
+
+ACCENT = "#4f8cff"
+STYLE = """
+* { font-family: "Segoe UI"; font-size: 10pt; color: #e6e9ef; }
+QMainWindow, QDialog { background: #0f1115; }
+QWidget#page { background: #0f1115; }
+QToolTip { background: #1d212a; color: #e6e9ef; border: 1px solid #2c323d; padding: 4px; }
+
+QToolBar { background: #151820; border: none; border-bottom: 1px solid #232833;
+           padding: 6px 10px; spacing: 6px; }
+QToolBar QLabel#brand { font-size: 13pt; font-weight: 600; padding-right: 14px; }
+QToolBar QToolButton { background: transparent; border: 1px solid transparent;
+                       border-radius: 8px; padding: 6px 14px; }
+QToolBar QToolButton:hover { background: #222733; border-color: #2c323d; }
+QToolBar QToolButton:pressed { background: #2a3040; }
+QToolBar QToolButton:disabled { color: #5c6370; }
+
+QTabWidget::pane { border: none; background: #0f1115; }
+QTabBar { background: #151820; qproperty-drawBase: 0; }
+QTabWidget::tab-bar { left: 8px; }
+QTabBar::tab { background: transparent; color: #8b93a1; padding: 10px 20px;
+               border: none; border-bottom: 2px solid transparent; margin-right: 2px; }
+QTabBar::tab:hover { color: #e6e9ef; }
+QTabBar::tab:selected { color: #ffffff; border-bottom: 2px solid ACCENT; }
+
+QPushButton { background: #1d212a; border: 1px solid #2c323d; border-radius: 8px;
+              padding: 7px 14px; }
+QPushButton:hover { background: #252a35; border-color: #3a4150; }
+QPushButton:pressed { background: #2d3341; }
+QPushButton:disabled { color: #5c6370; }
+QPushButton[accent="true"] { background: ACCENT; border-color: ACCENT; color: #ffffff;
+                             font-weight: 600; }
+QPushButton[accent="true"]:hover { background: #6a9dff; }
+QPushButton[accent="true"]:pressed { background: #3f74d6; }
+QPushButton#ptz { padding: 6px 0; min-width: 34px; max-width: 34px; font-family: "Segoe UI Symbol"; }
+QPushButton#key { min-height: 44px; font-weight: 500; }
+QPushButton#key:hover { border-color: ACCENT; }
+
+QGroupBox { background: #171a21; border: 1px solid #232833; border-radius: 12px;
+            margin-top: 0; padding: 38px 12px 12px 12px; }
+QGroupBox::title { subcontrol-origin: padding; subcontrol-position: top left;
+                   left: 14px; top: 10px; font-weight: 600; font-size: 11pt; }
+
+QLabel#video { background: #07080b; color: #5c6370; border-radius: 8px; }
+QLabel#status { color: #8b93a1; }
+QLabel#status[state="live"] { color: #3ddc84; }
+QLabel#status[state="error"] { color: #ff6b6b; }
+QLabel#muted { color: #8b93a1; font-size: 9pt; font-weight: 600; }
+QLabel#empty { color: #8b93a1; font-size: 12pt; }
+
+QLineEdit, QComboBox, QSpinBox { background: #1d212a; border: 1px solid #2c323d;
+    border-radius: 8px; padding: 6px 10px; selection-background-color: ACCENT; }
+QLineEdit:focus, QComboBox:focus, QSpinBox:focus { border-color: ACCENT; }
+QComboBox::drop-down { border: none; width: 24px; }
+QComboBox QAbstractItemView { background: #1d212a; border: 1px solid #2c323d;
+    selection-background-color: ACCENT; outline: none; }
+QSpinBox::up-button, QSpinBox::down-button { width: 18px; border: none; background: transparent; }
+
+QListWidget { background: #171a21; border: 1px solid #232833; border-radius: 10px;
+              padding: 6px; outline: none; }
+QListWidget::item { padding: 9px 10px; border-radius: 6px; }
+QListWidget::item:hover { background: #1f2430; }
+QListWidget::item:selected { background: #24324d; color: #ffffff; }
+
+QScrollArea { border: none; background: transparent; }
+QScrollArea > QWidget > QWidget { background: transparent; }
+QScrollBar:vertical { background: transparent; width: 10px; margin: 2px; }
+QScrollBar::handle:vertical { background: #2c323d; border-radius: 4px; min-height: 30px; }
+QScrollBar::handle:vertical:hover { background: #3a4150; }
+QScrollBar::add-line, QScrollBar::sub-line { height: 0; }
+QScrollBar::add-page, QScrollBar::sub-page { background: none; }
+QSplitter::handle { background: transparent; width: 8px; }
+
+QStatusBar { background: #151820; color: #8b93a1; border-top: 1px solid #232833;
+             padding-left: 10px; }
+QMessageBox QLabel { color: #e6e9ef; }
+""".replace("ACCENT", ACCENT)
+
+
+def apply_theme(app):
+    app.setStyle("Fusion")
+    palette = QPalette()
+    for role, color in ((QPalette.Window, "#0f1115"), (QPalette.WindowText, "#e6e9ef"),
+                        (QPalette.Base, "#1d212a"), (QPalette.AlternateBase, "#171a21"),
+                        (QPalette.Text, "#e6e9ef"), (QPalette.Button, "#1d212a"),
+                        (QPalette.ButtonText, "#e6e9ef"), (QPalette.Highlight, ACCENT),
+                        (QPalette.HighlightedText, "#ffffff"),
+                        (QPalette.ToolTipBase, "#1d212a"), (QPalette.ToolTipText, "#e6e9ef")):
+        palette.setColor(role, QColor(color))
+    app.setPalette(palette)
+    app.setStyleSheet(STYLE)
+
+
+def accent(button):
+    button.setProperty("accent", True)
+    return button
 
 
 def load_config(path=CONFIG_PATH):
@@ -279,7 +378,7 @@ class VideoLabel(QLabel):
         self.setAlignment(Qt.AlignCenter)
         self.setMinimumSize(320, 180)
         self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
-        self.setStyleSheet("background:#111; color:#bbb;")
+        self.setObjectName("video")
         self.image = None
 
     def show_image(self, image):
@@ -304,7 +403,7 @@ class PtzPad(QWidget):
         layout.setSpacing(2)
         for symbol, value, tip in self.DIRECTIONS:
             button = QPushButton(symbol)
-            button.setFixedWidth(32)
+            button.setObjectName("ptz")
             button.setToolTip(f"{tip} (basılı tutun)")
             button.pressed.connect(lambda v=value: send("ptz_control", v))
             button.released.connect(lambda: send("ptz_stop", True))
@@ -315,7 +414,8 @@ class CameraTile(QGroupBox):
     zoom = pyqtSignal(object)
 
     def __init__(self, device, get_url, size, client=None, command_pool=None):
-        super().__init__(device["name"] + ("" if device["online"] else " (çevrimdışı)"))
+        super().__init__(("●  " if device["online"] else "○  ") + device["name"]
+                         + ("" if device["online"] else "  · çevrimdışı"))
         self.device = device
         self.get_url = get_url
         self.size_ = size
@@ -327,18 +427,21 @@ class CameraTile(QGroupBox):
         self.video = VideoLabel()
         self.video.double_clicked.connect(lambda: self.zoom.emit(self))
         self.status = QLabel("Kapalı")
+        self.status.setObjectName("status")
         self.status.setWordWrap(True)
-        self.toggle = QPushButton("▶ İzle")
+        self.toggle = accent(QPushButton("▶  İzle"))
         self.toggle.clicked.connect(self.on_toggle)
-        snapshot = QPushButton("📷 Kaydet")
+        snapshot = QPushButton("📷  Kaydet")
         snapshot.clicked.connect(self.save_snapshot)
 
         bar = QHBoxLayout()
+        bar.setSpacing(6)
         bar.addWidget(self.toggle)
         bar.addWidget(snapshot)
         bar.addWidget(self.ptz)
         bar.addWidget(self.status, 1)
         layout = QVBoxLayout(self)
+        layout.setSpacing(10)
         layout.addWidget(self.video, 1)
         layout.addLayout(bar)
 
@@ -354,11 +457,11 @@ class CameraTile(QGroupBox):
 
     def start(self):
         self.thread = StreamThread(self.get_url, self.size_)
-        self.thread.status.connect(self.status.setText)
+        self.thread.status.connect(self.set_status)
         self.thread.finished.connect(self.on_finished)
         self.thread.start()
         self.timer.start()
-        self.toggle.setText("■ Durdur")
+        self.toggle.setText("■  Durdur")
 
     def stop(self):
         if self.thread:
@@ -369,7 +472,15 @@ class CameraTile(QGroupBox):
         self.timer.stop()
         self.thread = None
         self.toggle.setEnabled(True)
-        self.toggle.setText("▶ İzle")
+        self.toggle.setText("▶  İzle")
+
+    def set_status(self, text):
+        state = ("live" if text == "Canlı"
+                 else "error" if text.startswith(("Durdu", "Yeniden", "PTZ:")) else "")
+        self.status.setText(text)
+        self.status.setProperty("state", state)
+        self.status.style().unpolish(self.status)
+        self.status.style().polish(self.status)
 
     def refresh(self):
         frame = self.thread.take_frame() if self.thread else None
@@ -384,7 +495,7 @@ class CameraTile(QGroupBox):
         device_id, client = self.device["id"], self.client
         def show(text):
             if alive(self):
-                self.status.setText(text)
+                self.set_status(text)
 
         run_task(lambda: client.send_command(device_id, code, value),
                  lambda ok: ok or show("PTZ: cihaz kabul etmedi"),
@@ -409,7 +520,10 @@ class CameraTab(QWidget):
         self.command_pool = QThreadPool(self)
         self.command_pool.setMaxThreadCount(1)
         self.grid = QGridLayout(self)
+        self.grid.setContentsMargins(16, 16, 16, 16)
+        self.grid.setSpacing(14)
         self.empty = QLabel("Kamera bulunamadı. Ayarları kontrol edip Yenile'ye basın.")
+        self.empty.setObjectName("empty")
         self.empty.setAlignment(Qt.AlignCenter)
         self.grid.addWidget(self.empty)
 
@@ -465,7 +579,7 @@ class AcPanel(QGroupBox):
         self.temp.setSuffix(" °C")
         self.wind = QComboBox()
         self.wind.addItems(self.WINDS)
-        on = QPushButton("Aç / Uygula")
+        on = accent(QPushButton("Aç / Uygula"))
         off = QPushButton("Kapat")
         on.clicked.connect(lambda: self.emit_send(1))
         off.clicked.connect(lambda: self.emit_send(0))
@@ -503,9 +617,12 @@ class IrTab(QWidget):
         self.remotes.currentItemChanged.connect(self.load_keys)
         left = QWidget()
         left_layout = QVBoxLayout(left)
-        left_layout.addWidget(QLabel("IR cihazı"))
+        left_layout.setContentsMargins(16, 16, 8, 16)
+        left_layout.setSpacing(8)
+        left_layout.addWidget(self.section("IR CİHAZI"))
         left_layout.addWidget(self.hubs)
-        left_layout.addWidget(QLabel("Kumandalar"))
+        left_layout.addSpacing(6)
+        left_layout.addWidget(self.section("KUMANDALAR"))
         left_layout.addWidget(self.remotes)
 
         self.ac = AcPanel()
@@ -514,19 +631,31 @@ class IrTab(QWidget):
         self.keys = QWidget()
         self.keys_grid = QGridLayout(self.keys)
         self.keys_grid.setAlignment(Qt.AlignTop)
-        scroll = QScrollArea()
+        self.keys_grid.setSpacing(10)
+        self.scroll = scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setWidget(self.keys)
         right = QWidget()
         right_layout = QVBoxLayout(right)
+        right_layout.setContentsMargins(8, 16, 16, 16)
+        right_layout.addWidget(self.section("TUŞLAR"))
         right_layout.addWidget(self.ac)
         right_layout.addWidget(scroll, 1)
+        right_layout.addStretch()
 
         splitter = QSplitter()
         splitter.addWidget(left)
         splitter.addWidget(right)
         splitter.setStretchFactor(1, 3)
-        QVBoxLayout(self).addWidget(splitter)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(splitter)
+
+    @staticmethod
+    def section(text):
+        label = QLabel(text)
+        label.setObjectName("muted")
+        return label
 
     def set_hubs(self, hubs, client):
         self.client = client
@@ -541,6 +670,7 @@ class IrTab(QWidget):
     def clear_keys(self):
         self.remote = None
         self.ac.hide()
+        self.scroll.show()
         while self.keys_grid.count():
             self.keys_grid.takeAt(0).widget().deleteLater()
 
@@ -576,7 +706,7 @@ class IrTab(QWidget):
                 return
             for index, key in enumerate(keys):
                 button = QPushButton(key["label"])
-                button.setMinimumHeight(40)
+                button.setObjectName("key")
                 button.clicked.connect(
                     lambda _=False, k=key: self.send_key(remote_id, k))
                 self.keys_grid.addWidget(button, index // 4, index % 4)
@@ -587,6 +717,7 @@ class IrTab(QWidget):
 
         if str(remote.get("category_id")) == AC_CATEGORY:
             self.ac.show()
+            self.scroll.hide()
             run_task(lambda: client.ac_status(hub_id, remote_id), status_done,
                      self.message.emit)
         else:
@@ -623,9 +754,15 @@ class SettingsDialog(QDialog):
         self.stream_type.addItems(["rtsp", "hls"])
         self.stream_type.setCurrentText(config["stream_type"])
         buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
+        buttons.button(QDialogButtonBox.Save).setText("Kaydet")
+        buttons.button(QDialogButtonBox.Cancel).setText("İptal")
+        accent(buttons.button(QDialogButtonBox.Save))
+        self.setMinimumWidth(420)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         form = QFormLayout(self)
+        form.setContentsMargins(20, 20, 20, 20)
+        form.setSpacing(12)
         form.addRow("Access ID", self.access_id)
         form.addRow("Access Secret", self.access_secret)
         form.addRow("Veri merkezi", self.region)
@@ -653,14 +790,27 @@ class MainWindow(QMainWindow):
         self.ir = IrTab()
         self.ir.message.connect(self.show_message)
         self.devices = QListWidget()
+        devices_page = QWidget()
+        devices_layout = QVBoxLayout(devices_page)
+        devices_layout.setContentsMargins(16, 16, 16, 16)
+        devices_layout.addWidget(self.devices)
         tabs = QTabWidget()
+        tabs.setDocumentMode(True)
         tabs.addTab(self.cameras, "Kameralar")
         tabs.addTab(self.ir, "IR Kumanda")
-        tabs.addTab(self.devices, "Tüm cihazlar")
+        tabs.addTab(devices_page, "Tüm cihazlar")
         self.setCentralWidget(tabs)
         toolbar = self.addToolBar("Araçlar")
-        self.refresh_action = toolbar.addAction("Yenile", self.refresh)
-        toolbar.addAction("Ayarlar", self.open_settings)
+        toolbar.setMovable(False)
+        toolbar.toggleViewAction().setVisible(False)
+        brand = QLabel("TuyaPC")
+        brand.setObjectName("brand")
+        toolbar.addWidget(brand)
+        spacer = QWidget()
+        spacer.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        toolbar.addWidget(spacer)
+        self.refresh_action = toolbar.addAction("⟳  Yenile", self.refresh)
+        toolbar.addAction("⚙  Ayarlar", self.open_settings)
 
     def show_message(self, text):
         self.statusBar().showMessage(text)
@@ -697,8 +847,11 @@ class MainWindow(QMainWindow):
         config = self.config
         self.devices.clear()
         for d in devices:
+            dot = "●" if d["online"] else "○"
             state = "çevrimiçi" if d["online"] else "çevrimdışı"
-            self.devices.addItem(f"{d['name']}  [{d['category']}]  {state}  {d['id']}")
+            item = QListWidgetItem(f"{dot}  {d['name']}     {d['category']}  ·  {state}  ·  {d['id']}")
+            item.setForeground(QColor("#e6e9ef" if d["online"] else "#6b7280"))
+            self.devices.addItem(item)
         self.cameras.set_cameras(
             [d for d in devices if d["category"] in config["camera_categories"]],
             self.client, config)
@@ -715,6 +868,7 @@ class MainWindow(QMainWindow):
 
 def main():
     app = QApplication(sys.argv)
+    apply_theme(app)
     try:
         config = load_config()
     except ValueError as error:
