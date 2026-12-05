@@ -1,3 +1,5 @@
+<img src="assets/icon.png" width="96" align="right" alt="TuyaPC logosu">
+
 # TuyaPC
 
 Tuya / Smart Life IR kumandalarınızı ve kameralarınızı Windows bilgisayardan kullanmak için masaüstü uygulaması. Python ve PyQt5 ile yazıldı; Tuya Cloud API'sini kullanır.
@@ -79,7 +81,7 @@ Bir cihaz beklediğiniz sekmede görünmüyorsa **Tüm cihazlar** sekmesindeki k
 
 ```powershell
 pip install pyinstaller
-pyinstaller --onefile --windowed --name TuyaPC main.py
+pyinstaller --onefile --windowed --name TuyaPC --icon assets\icon.ico --add-data "assets;assets" main.py
 ```
 
 `dist\TuyaPC.exe` oluşur. Exe, ayarlarını kendi yanındaki `config.json` dosyasında tutar; `go2rtc.exe` de aynı klasörde olmalı.

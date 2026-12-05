@@ -13,7 +13,7 @@ from pathlib import Path
 
 from PyQt5 import sip
 from PyQt5.QtCore import QObject, QRunnable, Qt, QThread, QThreadPool, QTimer, pyqtSignal
-from PyQt5.QtGui import QColor, QImage, QPalette, QPixmap
+from PyQt5.QtGui import QColor, QIcon, QImage, QPalette, QPixmap
 from PyQt5.QtWidgets import (
     QApplication, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QGridLayout,
     QGroupBox, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
@@ -27,6 +27,8 @@ from tuya_api import AC_CATEGORY, REGIONS, TuyaClient, TuyaError
 BASE_DIR = Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve().parent
 CONFIG_PATH = BASE_DIR / "config.json"
 SNAPSHOT_DIR = BASE_DIR / "snapshots"
+# Exe içine gömülen dosyalar (logo) PyInstaller'ın açtığı geçici klasörde durur
+ASSETS_DIR = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent)) / "assets"
 DEFAULT_CONFIG = {
     "access_id": "",
     "access_secret": "",
@@ -49,7 +51,7 @@ QToolTip { background: #1d212a; color: #e6e9ef; border: 1px solid #2c323d; paddi
 
 QToolBar { background: #151820; border: none; border-bottom: 1px solid #232833;
            padding: 6px 10px; spacing: 6px; }
-QToolBar QLabel#brand { font-size: 13pt; font-weight: 600; padding-right: 14px; }
+QToolBar QLabel#brand { font-size: 13pt; font-weight: 600; padding: 0 14px 0 6px; }
 QToolBar QToolButton { background: transparent; border: 1px solid transparent;
                        border-radius: 8px; padding: 6px 14px; }
 QToolBar QToolButton:hover { background: #222733; border-color: #2c323d; }
@@ -803,6 +805,9 @@ class MainWindow(QMainWindow):
         toolbar = self.addToolBar("Araçlar")
         toolbar.setMovable(False)
         toolbar.toggleViewAction().setVisible(False)
+        logo = QLabel()
+        logo.setPixmap(QIcon(str(ASSETS_DIR / "icon.png")).pixmap(28, 28))
+        toolbar.addWidget(logo)
         brand = QLabel("TuyaPC")
         brand.setObjectName("brand")
         toolbar.addWidget(brand)
@@ -869,6 +874,10 @@ class MainWindow(QMainWindow):
 def main():
     app = QApplication(sys.argv)
     apply_theme(app)
+    app.setWindowIcon(QIcon(str(ASSETS_DIR / "icon.png")))
+    if sys.platform == "win32":  # görev çubuğunda Python yerine TuyaPC logosu
+        import ctypes
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("TuyaPC")
     try:
         config = load_config()
     except ValueError as error:
